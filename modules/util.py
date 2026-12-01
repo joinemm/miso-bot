@@ -183,7 +183,7 @@ async def determine_prefix(bot, message: discord.Message):
     return commands.when_mentioned_or(bot.default_prefix)(bot, message)
 
 
-def user_is_blacklisted(bot: "MisoBot", user: discord.User | discord.Member) -> bool:
+def user_is_blacklisted(bot: "MisoBot", user: discord.abc.Snowflake) -> bool:
     return user.id in bot.cache.blacklist["global"]["user"]
 
 

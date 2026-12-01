@@ -363,6 +363,18 @@ class User(commands.Cog):
         """Show various leaderboards"""
         await util.command_group_help(ctx)
 
+    def _leaderboard_user_allowed(
+        self, guild: discord.Guild, user_id: int, global_data: bool
+    ) -> bool:
+        user = self.bot.get_user(user_id) if global_data else guild.get_member(user_id)
+        if user is None and not global_data:
+            return False
+        if user is not None and user.bot:
+            return False
+        return not util.user_is_blacklisted(
+            self.bot, user or discord.Object(id=user_id)
+        )
+
     @leaderboard.command(name="fishygifted")
     async def leaderboard_fishy_gifted(self, ctx: commands.Context, scope=""):
         """Most altruistic fishers leaderboard"""
@@ -379,23 +391,13 @@ class User(commands.Cog):
             medal_emoji = [":first_place:", ":second_place:", ":third_place:"]
             i = 1
             for user_id, fishy_count in data:
-                if global_data:
-                    user = self.bot.get_user(user_id)
-                else:
-                    user = ctx.guild.get_member(user_id)
-
-                if (
-                    user is None
-                    or user.bot
-                    or fishy_count == 0
-                    or util.user_is_blacklisted(ctx.bot, user)
+                if fishy_count == 0 or not self._leaderboard_user_allowed(
+                    ctx.guild, user_id, global_data
                 ):
                     continue
 
                 ranking = medal_emoji[i - 1] if i <= len(medal_emoji) else f"`#{i:2}`"
-                rows.append(
-                    f"{ranking} **{util.displayname(user)}** — **{fishy_count}** fishy gifted"
-                )
+                rows.append(f"{ranking} <@{user_id}> — **{fishy_count}** fishy gifted")
                 if i >= 200:
                     break
                 i += 1
@@ -427,23 +429,13 @@ class User(commands.Cog):
             medal_emoji = [":first_place:", ":second_place:", ":third_place:"]
             i = 1
             for user_id, fishy_count in data:
-                if global_data:
-                    user = self.bot.get_user(user_id)
-                else:
-                    user = ctx.guild.get_member(user_id)
-
-                if (
-                    user is None
-                    or user.bot
-                    or fishy_count == 0
-                    or util.user_is_blacklisted(ctx.bot, user)
+                if fishy_count == 0 or not self._leaderboard_user_allowed(
+                    ctx.guild, user_id, global_data
                 ):
                     continue
 
                 ranking = medal_emoji[i - 1] if i <= len(medal_emoji) else f"`#{i:2}`"
-                rows.append(
-                    f"{ranking} **{util.displayname(user)}** — **{fishy_count}** fishy"
-                )
+                rows.append(f"{ranking} <@{user_id}> — **{fishy_count}** fishy")
                 if i >= 200:
                     break
                 i += 1
@@ -489,12 +481,7 @@ class User(commands.Cog):
         if data:
             i = 1
             for userid, wpm, test_date, word_count in data:
-                user = (
-                    self.bot.get_user(userid)
-                    if _global_
-                    else ctx.guild.get_member(userid)
-                )
-                if user is None or user.bot or util.user_is_blacklisted(ctx.bot, user):
+                if not self._leaderboard_user_allowed(ctx.guild, userid, _global_):
                     continue
 
                 if i <= len(self.medal_emoji):
@@ -503,7 +490,7 @@ class User(commands.Cog):
                     ranking = f"`#{i:2}`"
 
                 rows.append(
-                    f"{ranking} **{util.displayname(user)}** — **{int(wpm)}** "
+                    f"{ranking} <@{userid}> — **{int(wpm)}** "
                     f"WPM ({word_count} words, {arrow.get(test_date).to('utc').humanize()})"
                 )
                 i += 1
@@ -533,8 +520,7 @@ class User(commands.Cog):
         rows = []
         if data:
             for i, (user_id, amount) in enumerate(data, start=1):
-                user = ctx.guild.get_member(user_id)
-                if user is None or user.bot or util.user_is_blacklisted(ctx.bot, user):
+                if not self._leaderboard_user_allowed(ctx.guild, user_id, False):
                     continue
 
                 if i <= len(self.medal_emoji):
@@ -542,9 +528,7 @@ class User(commands.Cog):
                 else:
                     ranking = f"`#{i:2}`"
 
-                rows.append(
-                    f"{ranking} **{util.displayname(user)}** — **{amount}** crowns"
-                )
+                rows.append(f"{ranking} <@{user_id}> — **{amount}** crowns")
         if not rows:
             rows = ["No data."]
 

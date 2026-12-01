@@ -7,7 +7,7 @@ from typing import Literal
 
 import discord
 import humanize
-from discord.ext import commands
+from discord.ext import commands, tasks
 
 from modules import util
 from modules.misobot import MisoBot
@@ -100,6 +100,21 @@ class Fishy(commands.Cog):
             "uncommon": self.fish_uncommon,
             "rare": self.fish_rare,
             "legendary": self.fish_legendary,
+        }
+
+    async def cog_load(self):
+        self.clear_expired_cooldowns.start()
+
+    async def cog_unload(self):
+        self.clear_expired_cooldowns.cancel()
+
+    @tasks.loop(hours=1)
+    async def clear_expired_cooldowns(self):
+        cutoff = discord.utils.utcnow().timestamp() - self.COOLDOWN
+        self.ts_lock = {
+            user_id: last_fishy
+            for user_id, last_fishy in self.ts_lock.items()
+            if last_fishy is not None and last_fishy.timestamp() > cutoff
         }
 
     # idk why this doesnt work but it gets stuck all the time

@@ -81,7 +81,7 @@ class Prometheus(commands.Cog):
         guilds_chunked = len(list(filter(lambda g: g.chunked, self.bot.guilds)))
 
         users_total = self.bot.member_count
-        users_cached = len(self.bot.users)
+        users_cached = len(self.bot._connection._users)
 
         median_member_count = statistics.median(
             guild.member_count or 0 for guild in self.bot.guilds
