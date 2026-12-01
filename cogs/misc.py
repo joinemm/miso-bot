@@ -734,37 +734,33 @@ class Misc(commands.Cog):
         """
         Get source image and stats of an emoji
 
-        Will display additional info if Miso is in the server where the emoji is located in.
+        Custom emojis must belong to the current server.
         Displaying who added the emoji requires Miso to have manage emojis permission!
 
         Usage:
             >emoji :emoji:
         """
         my_emoji = self.parse_emoji(emoji_str)
-        if my_emoji.name is None and my_emoji.id is None:
-            return await ctx.send(my_emoji.url)
+        if my_emoji.id is not None:
+            emoji = await util.get_emoji(ctx, my_emoji.id)
+            if emoji is None:
+                raise exceptions.CommandWarning("Emoji not found in this server.")
+            my_emoji.name = emoji.name
+            my_emoji.url = str(emoji.url)
+            desc = [f"Uploaded {arrow.get(emoji.created_at).format('D/M/YYYY')}"]
+            if emoji.user:
+                desc.append(f"by **{emoji.user}**")
+            description = "\n".join(desc)
+        else:
+            description = "Default emoji"
 
-        content = discord.Embed(title=f"`:{my_emoji.name}:`")
+        content = discord.Embed(title=f"`:{my_emoji.name}:`", description=description)
         content.set_image(url=my_emoji.url)
         stats = await util.image_info_from_url(self.bot.session, my_emoji.url)
         if stats:
             content.set_footer(
                 text=f"{stats['filetype']} | {stats['filesize']} | {stats['dimensions']}"
             )
-
-        if my_emoji.id and my_emoji.name:
-            discord_emoji = self.bot.get_emoji(my_emoji.id)
-            if discord_emoji and discord_emoji.guild:
-                emoji = await discord_emoji.guild.fetch_emoji(my_emoji.id)
-                desc = [f"Uploaded {arrow.get(emoji.created_at).format('D/M/YYYY')}"]
-                if emoji.user:
-                    desc.append(f"by **{emoji.user}**")
-                if ctx.guild != emoji.guild:
-                    desc.append(f"in **{emoji.guild}**")
-
-                content.description = "\n".join(desc)
-        else:
-            content.description = "Default emoji"
 
         await ctx.send(embed=content)
 
@@ -805,6 +801,11 @@ class Misc(commands.Cog):
             return await util.send_command_help(ctx)
 
         for emoji in parsed_emojis:
+            if emoji.id is not None and emoji.name is None:
+                if source_emoji := await util.get_emoji(ctx, emoji.id):
+                    emoji.name = source_emoji.name
+                    emoji.url = str(source_emoji.url)
+
             if emoji.name and not emoji.id:
                 await ctx.send(
                     f"[:{emoji.name}:] Why are you trying to steal a default emoji? :skull:"
@@ -1036,14 +1037,8 @@ class Misc(commands.Cog):
     def parse_emoji(self, emoji_str: str | int):
         my_emoji = DisplayEmoji(None, "", None)
         if isinstance(emoji_str, int):
-            if discord_emoji := self.bot.get_emoji(emoji_str):
-                my_emoji.id = discord_emoji.id
-                my_emoji.animated = discord_emoji.animated
-                my_emoji.name = discord_emoji.name
-                my_emoji.url = discord_emoji.url
-            else:
-                # cant get any info about it just send the image
-                my_emoji.url = f"https://cdn.discordapp.com/emojis/{emoji_str}"
+            my_emoji.id = emoji_str
+            my_emoji.url = f"https://cdn.discordapp.com/emojis/{emoji_str}"
 
         elif custom_emoji_match := re.search(r"<(a?)?:(\w+):(\d+)>", emoji_str):
             # is a custom emoji

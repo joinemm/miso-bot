@@ -168,20 +168,22 @@ class Events(commands.Cog):
                     pass
 
     @commands.Cog.listener()
-    async def on_member_remove(self, member):
+    async def on_raw_member_remove(self, payload: discord.RawMemberRemoveEvent):
         """Called when member leaves a guild"""
         await self.bot.wait_until_ready()
+        guild = self.bot.get_guild(payload.guild_id)
+        if guild is None:
+            return
+        user = payload.user
         logging_channel_id = None
-        if logging_settings := self.bot.cache.logging_settings.get(
-            str(member.guild.id)
-        ):
+        if logging_settings := self.bot.cache.logging_settings.get(str(guild.id)):
             logging_channel_id = logging_settings.get("member_log_channel_id")
 
         if logging_channel_id:
-            logging_channel = member.guild.get_channel(logging_channel_id)
+            logging_channel = guild.get_channel(logging_channel_id)
             if logging_channel is not None:
                 embed = discord.Embed(color=discord.Color.red())
-                embed.set_author(name=str(member), icon_url=member.display_avatar.url)
+                embed.set_author(name=str(user), icon_url=user.display_avatar.url)
                 try:
                     await logging_channel.send(embed=embed)
                 except discord.errors.Forbidden:
@@ -193,21 +195,19 @@ class Events(commands.Cog):
             SELECT channel_id, is_enabled, message_format
                 FROM goodbye_settings WHERE guild_id = %s
             """,
-            member.guild.id,
+            guild.id,
         )
         if goodbye:
             channel_id, is_enabled, message_format = goodbye
             if is_enabled:
-                channel = member.guild.get_channel(channel_id)
+                channel = guild.get_channel(channel_id)
                 if channel is not None:
                     if message_format is None:
                         message_format = "Goodbye **{user}** {mention}"
 
                     try:
                         await channel.send(
-                            util.create_goodbye_message(
-                                member, member.guild, message_format
-                            )
+                            util.create_goodbye_message(user, guild, message_format)
                         )
                     except discord.errors.Forbidden:
                         pass
@@ -277,10 +277,6 @@ class Events(commands.Cog):
 
         media_settings = self.bot.cache.media_auto_embed.get(str(message.guild.id), {})
         if True in media_settings.values():
-            # chunk the guild if it's not chunked yet, like commands do
-            # this ensures user information is available
-            await util.require_chunked(ctx.guild)
-
             try:
                 await self.parse_media_auto_embed(message, media_settings)
             except Exception as e:

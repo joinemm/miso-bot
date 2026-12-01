@@ -170,7 +170,7 @@ async def find_user(bot: "MisoBot", user_id: int) -> discord.User | None:
         return user
 
     try:
-        user = await bot.fetch_user(user_id)
+        return await bot.fetch_user(user_id)
     except discord.NotFound:
         return None
 
@@ -687,19 +687,24 @@ async def get_color(ctx, argument: str, fallback=None):
 
 async def get_emoji(ctx, argument, fallback=None):
     """
-    :param argument : name, id, message representation
+    :param argument : id or message representation
     :param fallback : return this if not found
     :returns        : discord.Emoji | discord.PartialEmoji
     """
     if argument is None:
         return fallback
-    try:
-        return await commands.EmojiConverter().convert(ctx, argument)
-    except commands.errors.BadArgument:
-        try:
-            return await commands.PartialEmojiConverter().convert(ctx, argument)
-        except commands.errors.BadArgument:
+    argument = str(argument)
+    if argument.isdecimal():
+        if ctx.guild is None:
             return fallback
+        try:
+            return await ctx.guild.fetch_emoji(int(argument))
+        except discord.NotFound:
+            return fallback
+    try:
+        return await commands.PartialEmojiConverter().convert(ctx, argument)
+    except commands.errors.BadArgument:
+        return fallback
 
 
 async def get_guild(ctx, argument, fallback=None):

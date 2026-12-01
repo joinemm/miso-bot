@@ -95,19 +95,22 @@ class Utility(commands.Cog):
             if reminder_ts > now_ts:
                 continue
 
-            user = self.bot.get_user(user_id)
-            if user is not None:
-                guild = self.bot.get_guild(guild_id)
-                if guild is None:
-                    guild = "Unknown guild"
+            if now_ts - reminder_ts > 21600:
+                date_fmt = arrow.get(created_on).format("DD/MM/YYYY HH:mm:ss")
+                logger.info(
+                    f"Deleting reminder set for {date_fmt} for being over 6 hours late"
+                )
+            else:
+                try:
+                    user = await util.find_user(self.bot, user_id)
+                except discord.HTTPException as e:
+                    logger.warning(f"Unable to fetch reminder recipient {user_id}: {e}")
+                    continue
+                if user is not None:
+                    guild = self.bot.get_guild(guild_id)
+                    if guild is None:
+                        guild = "Unknown guild"
 
-                date = arrow.get(created_on)
-                if now_ts - reminder_ts > 21600:
-                    date_fmt = date.format("DD/MM/YYYY HH:mm:ss")
-                    logger.info(
-                        f"Deleting reminder set for {date_fmt} for being over 6 hours late"
-                    )
-                else:
                     embed = discord.Embed(
                         color=int("d3a940", 16),
                         title=":alarm_clock: Reminder!",
@@ -127,8 +130,11 @@ class Utility(commands.Cog):
                         logger.warning(
                             f"Unable to remind {user}, missing DM permissions!"
                         )
-            else:
-                logger.info(f"Deleted expired reminder by unknown user {user_id}")
+                    except discord.HTTPException as e:
+                        logger.warning(f"Unable to send reminder to {user_id}: {e}")
+                        continue
+                else:
+                    logger.info(f"Deleted expired reminder by unknown user {user_id}")
 
             await self.bot.db.execute(
                 """

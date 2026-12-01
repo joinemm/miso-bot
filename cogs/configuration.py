@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MPL-2.0
 # https://git.joinemm.dev/miso-bot
 
-from typing import Annotated
+from typing import Annotated, override
 
 import discord
 from discord.ext import commands
@@ -15,6 +15,7 @@ from modules.ui import RowPaginator
 class ChannelSetting(commands.TextChannelConverter):
     """This enables removing a channel from the database in the same command that adds it"""
 
+    @override
     async def convert(self, ctx: commands.Context, argument):
         if argument.lower() in ["disable", "none", "delete", "remove"]:
             return None
@@ -330,7 +331,11 @@ class Configuration(commands.Cog):
             """,
             ctx.guild.id,
         )
-        emoji = self.bot.get_emoji(emoji_id) if emoji_type == "custom" else emoji_name
+        emoji = emoji_name
+        if emoji_type == "custom" and emoji is None:
+            emoji = await util.get_emoji(
+                ctx, emoji_id, fallback=discord.PartialEmoji(name="emoji", id=emoji_id)
+            )
         await util.send_success(
             ctx,
             f"Messages now need **{amount}** {emoji} reactions to get into the starboard.",
@@ -374,7 +379,7 @@ class Configuration(commands.Cog):
                     emoji_type = VALUES(emoji_type)
                 """,
                 ctx.guild.id,
-                None,
+                str(emoji_obj),
                 emoji_obj.id,
                 "custom",
             )
@@ -490,7 +495,11 @@ class Configuration(commands.Cog):
             log_channel_id,
         ) = starboard_settings
 
-        emoji = self.bot.get_emoji(emoji_id) if emoji_type == "custom" else emoji_name
+        emoji = emoji_name
+        if emoji_type == "custom" and emoji is None:
+            emoji = await util.get_emoji(
+                ctx, emoji_id, fallback=discord.PartialEmoji(name="emoji", id=emoji_id)
+            )
         blacklisted_channels: list[int] = await self.bot.db.fetch_flattened(
             """
             SELECT channel_id FROM starboard_blacklist WHERE guild_id = %s

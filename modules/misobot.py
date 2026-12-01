@@ -66,7 +66,7 @@ class MisoBot(commands.AutoShardedBot):
                 guilds=True,
                 members=True,  # requires verification
                 bans=True,
-                emojis_and_stickers=True,
+                emojis_and_stickers=False,
                 integrations=False,
                 webhooks=False,
                 invites=False,

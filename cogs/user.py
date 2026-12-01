@@ -323,11 +323,14 @@ class User(commands.Cog):
         content.add_field(name="Roles", value=str(len(guild.roles)))
         content.add_field(name="Threads", value=str(len(guild.threads)))
         content.add_field(name="NSFW filter", value=guild.explicit_content_filter.name)
-        content.add_field(
-            name="Emojis", value=f"{len(guild.emojis)} / {guild.emoji_limit}"
+        guild_emojis, guild_stickers = await asyncio.gather(
+            guild.fetch_emojis(), guild.fetch_stickers()
         )
         content.add_field(
-            name="Stickers", value=f"{len(guild.stickers)} / {guild.sticker_limit}"
+            name="Emojis", value=f"{len(guild_emojis)} / {guild.emoji_limit}"
+        )
+        content.add_field(
+            name="Stickers", value=f"{len(guild_stickers)} / {guild.sticker_limit}"
         )
         content.add_field(
             name="Created at", value=guild.created_at.strftime("%d/%m/%Y %H:%M")
