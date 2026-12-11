@@ -120,7 +120,7 @@ class AlbumSubcommand(Enum):
             case "toptracks" | "tt":
                 return cls.TOPTRACKS
             case "overview" | "ov" | "tracklist" | "tl":
-                return cls.OVERVIEW
+                return cls.TRACKLIST
             case _:
                 raise commands.BadArgument(f"No such command `{argument}`.")
 
@@ -790,43 +790,60 @@ class LastFm(commands.Cog):
             f"https://last.fm/user/{ctx.lfm.username}/library/music/"
             f"{artist_url_format}?date_preset={timeframe.web_format()}"
         )
-        soup = await self.api.scrape_page(url)
-
-        metadata = [
-            parse_playcount(item.text) for item in soup.select(".metadata-display")
-        ]
-        if metadata and metadata[0] == 0:
-            return raise_no_artist_plays(artist, timeframe)
-        albumsdiv = soup.select_one("#top-albums-section")
-        tracksdiv = soup.select_one("#top-tracks-section")
-        albums = self.api.get_library_playcounts(albumsdiv) if albumsdiv else []
-        tracks = self.api.get_library_playcounts(tracksdiv) if tracksdiv else []
-        if (
-            len(metadata) != 3
-            or (metadata[1] and not albums)
-            or (metadata[2] and not tracks)
-        ):
-            raise exceptions.LastFMError(
-                error_code=0,
-                message="Last.fm returned an unexpected artist library page. Please try again later.",
-            )
-        scrobbles, albums_count, tracks_count = metadata
-
-        img = soup.select_one("span.library-header-image img")
-
         content = discord.Embed()
+        try:
+            soup = await self.api.scrape_page(url)
+        except (aiohttp.ClientError, TimeoutError, exceptions.LastFMError):
+            soup = None
 
-        if img:
-            image = LastFmImage.from_url(img.attrs["src"])
-            content.set_thumbnail(url=image.as_full())
-            content.colour = await self.image_color(image)
+        library_fields = []
+        scrobbles = None
+        if soup:
+            try:
+                counts = [
+                    parse_playcount(item.text)
+                    for item in soup.select(".metadata-display")
+                ]
+            except (IndexError, ValueError):
+                counts = []
+
+            if len(counts) == 3:
+                scrobbles, albums_count, tracks_count = counts
+                if scrobbles == 0:
+                    return raise_no_artist_plays(artist, timeframe)
+
+                for kind, icon, count in (
+                    ("albums", ":cd:", albums_count),
+                    ("tracks", ":musical_note:", tracks_count),
+                ):
+                    section = soup.select_one(f"#top-{kind}-section")
+                    try:
+                        plays = (
+                            self.api.get_library_playcounts(section) if section else []
+                        )
+                    except (IndexError, ValueError):
+                        plays = []
+                    if plays or count == 0:
+                        ranking = [
+                            f"{escape_markdown(name)} [**{playcount}**]"
+                            for playcount, name in plays[:10]
+                        ]
+                        library_fields.append(
+                            (f"{icon} {count} {kind.capitalize()} heard", ranking)
+                        )
+
+            img = soup.select_one("span.library-header-image img[src]")
+            if img is not None:
+                image = LastFmImage.from_url(img.attrs["src"])
+                content.set_thumbnail(url=image.as_full())
+                content.colour = await self.image_color(image)
 
         username = util.displayname(ctx.lfm.target_user, escape=False)
         content.set_author(
             name=f"{username} | {artistinfo['name']} — "
             + (
                 f"{timeframe.display().capitalize()} overview"
-                if timeframe != timeframe.OVERALL
+                if library_fields and timeframe != Period.OVERALL
                 else "Overview"
             ),
             icon_url=ctx.lfm.target_user.display_avatar.url,
@@ -867,10 +884,16 @@ class LastFm(commands.Cog):
                 return None
 
         ta_scrobbles = filter_artist(api_data[0])
-        content.add_field(
-            name="Total plays",
-            value=crownstate + (ta_scrobbles if ta_scrobbles else f"**{scrobbles}**"),
+        total_plays = (
+            scrobbles
+            if scrobbles is not None
+            else artistinfo["stats"].get("userplaycount")
         )
+        if ta_scrobbles or total_plays is not None:
+            content.add_field(
+                name="Total plays",
+                value=crownstate + (ta_scrobbles or f"**{total_plays}**"),
+            )
 
         for ta_data, period in zip(api_data[1:], [Period.MONTH, Period.WEEK]):
             content.add_field(
@@ -878,27 +901,15 @@ class LastFm(commands.Cog):
                 value=filter_artist(ta_data) or "None",
             )
 
-        album_ranking = [
-            f"{escape_markdown(name)} [**{plays}**]" for (plays, name) in albums[:10]
-        ]
-        track_ranking = [
-            f"{escape_markdown(name)} [**{plays}**]" for (plays, name) in tracks[:10]
-        ]
-        longest_line = len(max(album_ranking, key=len, default="")) + len(
-            max(track_ranking, key=len, default="")
+        longest_line = sum(
+            max(map(len, ranking), default=0) for _, ranking in library_fields
         )
-        render_inline = longest_line < 79
-
-        content.add_field(
-            name=f":cd: {albums_count} Albums heard",
-            value=">>> " + "\n".join(album_ranking) if album_ranking else "None",
-            inline=render_inline,
-        )
-        content.add_field(
-            name=f":musical_note: {tracks_count} Tracks heard",
-            value=">>> " + "\n".join(track_ranking) if track_ranking else "None",
-            inline=render_inline,
-        )
+        for label, ranking in library_fields:
+            content.add_field(
+                name=label,
+                value=">>> " + "\n".join(ranking) if ranking else "None",
+                inline=longest_line < 79,
+            )
 
         # I might make this an option or button later
         render_bio = False
@@ -1028,7 +1039,7 @@ class LastFm(commands.Cog):
         )
 
     async def album_tracklist(self, ctx: MisoContext, albuminfo: dict):
-        """Send the tracklist of the album as found on lastfm website"""
+        """Send the album tracklist with any available library play counts."""
         album_name = albuminfo["name"]
         artist_name = albuminfo["artist"]
 
@@ -1039,19 +1050,35 @@ class LastFm(commands.Cog):
         except KeyError:
             tracks = []
 
-        library = {
-            name: playcount
-            for playcount, name in self.api.get_library_playcounts(
-                await self.api.scrape_page(
-                    f"https://www.last.fm/user/{ctx.lfm.username}/library/music/"
-                    f"{urllib.parse.quote_plus(artist_name)}/{urllib.parse.quote_plus(album_name)}"
-                )
+        try:
+            soup = await self.api.scrape_page(
+                f"https://www.last.fm/user/{ctx.lfm.username}/library/music/"
+                f"{urllib.parse.quote_plus(artist_name)}/{urllib.parse.quote_plus(album_name)}"
             )
-        }
+            library = {
+                name: playcount
+                for playcount, name in self.api.get_library_playcounts(soup)
+            }
+        except (
+            aiohttp.ClientError,
+            TimeoutError,
+            exceptions.LastFMError,
+            IndexError,
+            ValueError,
+        ):
+            library = {}
 
         content = discord.Embed()
 
-        metadata = await self.api.scrape_album_metadata(artist_name, album_name)
+        try:
+            metadata = await self.api.scrape_album_metadata(artist_name, album_name)
+        except (
+            aiohttp.ClientError,
+            TimeoutError,
+            exceptions.LastFMError,
+            arrow.parser.ParserMatchError,
+        ):
+            metadata = None
         if metadata:
             if metadata["length"]:
                 content.add_field(
