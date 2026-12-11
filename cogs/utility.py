@@ -554,22 +554,26 @@ class Utility(commands.Cog):
         return await util.send_success(ctx, f"Saved your location as `{location}`")
 
     async def geolocate(self, location):
-        GOOGLE_GEOCODING_API_URL = "https://maps.googleapis.com/maps/api/geocode/json"
-        params = {"address": location, "key": self.bot.keychain.GCS_DEVELOPER_KEY}
+        params = {
+            "address": location,
+            "key": self.bot.keychain.GCS_DEVELOPER_KEY,
+            "language": "en",
+        }
         async with self.bot.session.get(
-            GOOGLE_GEOCODING_API_URL, params=params
+            "https://maps.googleapis.com/maps/api/geocode/json", params=params
         ) as response:
-            geocode_data = await response.json(loads=orjson.loads)
-        try:
-            geocode_data = geocode_data["results"][0]
-        except IndexError:
+            data = await response.json(loads=orjson.loads)
+
+        status = data["status"]
+        if status == "ZERO_RESULTS":
             raise exceptions.CommandWarning("Could not find that location!")
+        if status != "OK":
+            detail = data.get("error_message") or status
+            raise exceptions.CommandError(f"Google Geocoding API error: {detail}")
 
-        formatted_name = geocode_data["formatted_address"]
-        lat = geocode_data["geometry"]["location"]["lat"]
-        lon = geocode_data["geometry"]["location"]["lng"]
-
-        return lat, lon, formatted_name
+        result = data["results"][0]
+        point = result["geometry"]["location"]
+        return point["lat"], point["lng"], result["formatted_address"]
 
     async def get_country_information(self, lat, lon):
         TIMEZONE_API_URL = "http://api.timezonedb.com/v2.1/get-time-zone"
@@ -735,45 +739,31 @@ class Utility(commands.Cog):
                 f"Nothing to translate! Source and target languages match ({source})"
             )
 
-        url = "https://translation.googleapis.com/language/translate/v2"
-        params = {
-            "key": self.bot.keychain.GCS_DEVELOPER_KEY,
-            "target": target,
-            "source": source,
-            "q": text.split("\n"),
-        }
-        if source:
-            params["source"] = source
-
-        async with self.bot.session.get(url, params=params) as response:
-            data = await response.json(loads=orjson.loads)
-
-        # check for errors and raise if any are present
-        error = data.get("error")
-        if error:
-            if error["code"] == 400:
-                raise exceptions.CommandWarning(
-                    f"Translation failed for `{source}->{target}`. Check the language codes and text."
-                )
-            logger.error(error)
-            raise exceptions.CommandError("Error: " + error["message"])
-
+        data = await self._google_translation_request(
+            "", target=target, source=source, q=text.split("\n")
+        )
         translations = [
             "> " + html.unescape(trans["translatedText"])
-            for trans in data["data"]["translations"]
+            for trans in data["translations"]
         ]
 
         await ctx.send(f"`{source}->{target}`\n" + "\n".join(translations))
 
     async def detect_language(self, string: str):
-        url = "https://translation.googleapis.com/language/translate/v2/detect"
-        params = {"key": self.bot.keychain.GCS_DEVELOPER_KEY, "q": string[:1000]}
+        data = await self._google_translation_request("/detect", q=string[:1000])
+        return data["detections"][0][0]["language"]
 
+    async def _google_translation_request(self, endpoint: str, **params):
+        url = f"https://translation.googleapis.com/language/translate/v2{endpoint}"
+        params["key"] = self.bot.keychain.GCS_DEVELOPER_KEY
         async with self.bot.session.get(url, params=params) as response:
             data = await response.json(loads=orjson.loads)
-            language = data["data"]["detections"][0][0]["language"]
 
-        return language
+        if error := data.get("error"):
+            raise exceptions.CommandError(
+                f"Google Translation API error: {error['message']}"
+            )
+        return data["data"]
 
     @commands.command(aliases=["wolf", "w"])
     async def wolfram(self, ctx: commands.Context, *, query):
