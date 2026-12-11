@@ -13,7 +13,6 @@ import arrow
 import orjson
 from bs4 import BeautifulSoup, Tag
 from loguru import logger
-from markdownify import markdownify as md
 
 from modules import exceptions
 from modules.misobot import MisoBot
@@ -134,13 +133,17 @@ class LastFmApi:
     async def login(self, username: str, password: str) -> bool:
         """Login to lastfm for authenticated web scraping requests"""
         login_url = "https://www.last.fm/login"
-        csrf = None
-        async with self.bot.session.get(login_url) as response:
-            soup = BeautifulSoup(await response.text(), "lxml")
-            el = soup.find("input", {"type": "hidden", "name": "csrfmiddlewaretoken"})
-            csrf = el.attrs.get("value")
-            csrf = str(csrf)
-            response.raise_for_status()
+        try:
+            soup = await self.scrape_page(login_url)
+        except exceptions.LastFMError as error:
+            logger.warning(f"Last.fm login unavailable: {error.message}")
+            return False
+
+        csrf_input = soup.select_one('input[type="hidden"][name="csrfmiddlewaretoken"]')
+        csrf = csrf_input.get("value") if csrf_input else None
+        if not csrf:
+            logger.warning("Last.fm login page is missing its CSRF token")
+            return False
 
         async with self.bot.session.post(
             login_url,
@@ -153,7 +156,7 @@ class LastFmApi:
                 "Content-Type": "application/x-www-form-urlencoded",
             },
             data={
-                "csrfmiddlewaretoken": csrf,
+                "csrfmiddlewaretoken": str(csrf),
                 "next": f"/user/{username}",
                 "username_or_email": username,
                 "password": password,
@@ -167,13 +170,10 @@ class LastFmApi:
                     return True
 
             logger.warning(f"Problem logging into Last.fm ({response.status})")
-            textcontent = await response.text()
-            soup = BeautifulSoup(textcontent, "lxml")
+            soup = BeautifulSoup(await response.text(), "lxml")
             alertbox = soup.find("div", {"class": "alert"})
             if alertbox:
                 logger.warning(alertbox.text)
-            else:
-                logger.warning(md(textcontent))
             return False
 
     async def api_request(self, method: str, params: dict) -> dict:
